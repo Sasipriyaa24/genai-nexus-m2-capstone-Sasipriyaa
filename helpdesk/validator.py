@@ -189,6 +189,7 @@ def _check_subquestion_support(
     subquestion: str,
     evidence: list[dict[str, Any]],
     retriever: Any | None = None,
+    full_question: str | None = None,
 ) -> tuple[bool, str]:
     """Check whether retrieved evidence genuinely supports a single sub-question."""
     if not evidence:
@@ -217,14 +218,22 @@ def _check_subquestion_support(
             return False, "requested_contact_attribute_absent"
 
     # 3. Evaluate content-token overlap and semantic/BM25 relevance for this sub-question.
-    sub_hits = retriever.retrieve(subquestion, top_k=4) if retriever is not None else evidence
+    sub_tokens = [t for t in tokenize_for_bm25(subquestion) if t not in _GENERIC_QUERY_WORDS and len(t) > 2]
+    # Short anaphoric follow-ups (e.g. 'where do I apply') lack standalone subject context,
+    # so evaluate them against the full question's retrieved evidence and non-stopword tokens.
+    is_anaphoric_followup = bool(full_question) and full_question != subquestion and len(sub_tokens) <= 1
+    if is_anaphoric_followup:
+        sub_hits = evidence
+        sub_tokens = [t for t in tokenize_for_bm25(subquestion) if len(t) > 2]
+    else:
+        sub_hits = retriever.retrieve(subquestion, top_k=4) if retriever is not None else evidence
+
     if not sub_hits:
         return False, "no_relevant_hits_for_subquestion"
 
     top_sem = max(float(h.get("semantic_score", 0.0)) for h in sub_hits)
     top_bm25 = max(float(h.get("bm25_score", 0.0)) for h in sub_hits)
 
-    sub_tokens = [t for t in tokenize_for_bm25(subquestion) if t not in _GENERIC_QUERY_WORDS and len(t) > 2]
     evidence_tokens: set[str] = set()
     for item in sub_hits:
         evidence_tokens.update(tokenize_for_bm25(item.get("text", "")))
@@ -282,7 +291,12 @@ def assess_evidence_coverage(
     reasons: list[str] = []
 
     for subq in subquestions:
-        ok, sub_reason = _check_subquestion_support(subq, annotated_evidence, retriever=retriever)
+        ok, sub_reason = _check_subquestion_support(
+            subq,
+            annotated_evidence,
+            retriever=retriever,
+            full_question=clean_q,
+        )
         reasons.append(sub_reason)
         if ok:
             supported.append(subq)

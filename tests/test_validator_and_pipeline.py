@@ -98,6 +98,13 @@ def test_five_question_categories_and_edge_cases(retriever: HybridRetriever):
     assert len(partial_assess.supported_subquestions) == 1
     assert len(partial_assess.unsupported_subquestions) == 1
 
+    # 5. Compound question with anaphoric follow-up ('where do I apply') must stay fully supported.
+    _, reeval_assess = evaluate_evidence(
+        "What is the fee for re-evaluation and where do I apply?",
+        retriever=retriever,
+    )
+    assert reeval_assess.status == "supported"
+
     partial_client = _RecordingClient(
         lambda _c: SimpleNamespace(
             parsed=GeneratedAnswerModel(
