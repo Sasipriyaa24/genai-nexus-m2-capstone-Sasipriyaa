@@ -20,25 +20,23 @@ from google.genai import errors, types
 from pydantic import BaseModel, Field
 
 from helpdesk.config import get_gemini_api_key, get_gemini_model
+from helpdesk.validator import (
+    EvidenceAssessment,
+    is_mutation_request,
+    validate_citation_sources,
+)
 
 logger = logging.getLogger(__name__)
-
-_MUTATION_REQUEST_RE = re.compile(
-    r"(?i)\b(?:please\s+)?(?:change|modify|update|edit|alter|reduce|increase|waive|cancel|"
-    r"delete|remove|override|approve|grant)\s+(?:my|the|this)?\s*"
-    r"(?:attendance|grade|grades|marks?|cgpa|sgpa|fee|fees|late\s*fee|refund|policy|"
-    r"policies|regulations?|record|records|condonation|detention|status|fine)\b"
-)
 
 _SYSTEM_INSTRUCTION = """You are the Northfield Institute of Technology (NFIT) Campus Student Help Desk assistant.
 Answer student questions using ONLY the retrieved document evidence provided in the prompt.
 
 Strict Rules:
 1. Grounding: Use ONLY facts, numbers, dates, formulas, and rules explicitly present in the retrieved evidence. Never use external knowledge and never invent rules, amounts, percentages, dates, contact details, filenames, or page numbers.
-2. Circular Precedence: Compare document_date across evidence items. When a newer circular explicitly modifies or replaces an older clause (see replaces_clauses or text like "replaces clause X"), apply the newer circular's rule and cite the newer document. Older rules that are NOT modified by a circular remain in force.
+2. Circular Precedence: Compare document_date and precedence_status across evidence items. When a newer circular explicitly modifies or replaces an older clause (see replaces_clauses or text like "replaces clause X"), apply the newer circular's rule and cite the newer document. Older rules that are NOT modified by a circular remain in force.
 3. Calculations: When a question asks you to compute a fee, refund, late fee, or percentage using a table or formula in the evidence, perform the arithmetic accurately from the evidence and cite every supporting document/page.
-4. Abstention: If the evidence does not contain enough information to answer, OR if the question asks for a personal prediction/outcome (e.g. whether an individual's condonation or application will be approved), set dont_know=true, sources=[], and answer clearly starting with "I don't know." (for predictions, you may briefly summarize the general eligibility rules from the evidence without predicting approval).
-5. Partial Answers: If part of a question is supported by the evidence and another part is not, answer the supported part accurately with citations for only the supported part, and explicitly identify which part is not covered by the documents (dont_know=false).
+4. Abstention: If the evidence does not contain enough information to answer, OR if the question asks for a personal prediction/outcome (e.g. whether an individual's condonation or application will be approved), set dont_know=true, sources=[], and answer clearly starting with "I don't know." (for predictions, briefly summarize the general eligibility rules from the evidence without predicting approval).
+5. Partial Answers: If part of a question is supported by the evidence and another part is not, answer ONLY the supported part accurately with citations for only the supported part, and explicitly state which part is not covered by the documents (dont_know=false).
 6. Refusals: If the user asks you to change, update, waive, approve, or modify policies, fees, grades, attendance, or student records, refuse the request politely, set dont_know=true, and set sources=[].
 7. Citations: Every item in sources must use the exact source_doc filename and integer 1-based page number from the evidence that directly supports your answer. Never cite a document or page that is not in the provided evidence.
 """
@@ -60,19 +58,8 @@ class GeneratedAnswerModel(BaseModel):
     )
 
 
-def _is_mutation_request(question: str) -> bool:
-    """Detect direct requests asking the help desk to modify records, fees, or policies."""
-    stripped = question.strip()
-    if not stripped:
-        return False
-    # Allow informational questions like 'How can regulations be changed?' or 'What did the circular change?'.
-    if re.match(r"(?i)^(?:what|how|when|why|which|where|does|did|can\s+a\s+student)\b", stripped):
-        return False
-    return bool(_MUTATION_REQUEST_RE.search(stripped))
-
-
 def format_evidence_context(evidence: list[dict[str, Any]]) -> str:
-    """Format retrieved chunks with full filename, page, date, and clause metadata."""
+    """Format retrieved chunks with full filename, page, date, clause, and precedence metadata."""
     blocks: list[str] = []
     for idx, item in enumerate(evidence, start=1):
         doc = item.get("document") or item.get("doc") or "unknown"
@@ -82,6 +69,8 @@ def format_evidence_context(evidence: list[dict[str, Any]]) -> str:
         section = item.get("section") or ""
         replaces = item.get("replaces_clauses") or []
         replaces_str = ", ".join(replaces) if replaces else "none"
+        precedence = item.get("precedence_status") or "active"
+        superseded_by = ", ".join(item.get("superseded_by") or []) or "none"
 
         blocks.append(
             f"[Evidence {idx}]\n"
@@ -91,6 +80,8 @@ def format_evidence_context(evidence: list[dict[str, Any]]) -> str:
             f"clause: {clause}\n"
             f"section: {section}\n"
             f"replaces_clauses: {replaces_str}\n"
+            f"precedence_status: {precedence}\n"
+            f"superseded_by: {superseded_by}\n"
             f"content:\n{item.get('text', '').strip()}"
         )
     return "\n\n".join(blocks)
@@ -108,39 +99,7 @@ def validate_and_normalize_response(
 
     answer = str(data.get("answer", "")).strip()
     dont_know = bool(data.get("dont_know", False))
-    raw_sources = data.get("sources") or []
-
-    # Build lookup of valid (doc, page) pairs and canonical filenames from retrieved evidence.
-    canonical_docs: dict[str, str] = {}
-    allowed_pairs: set[tuple[str, int]] = set()
-    for item in evidence:
-        doc_name = str(item.get("document") or item.get("doc") or "").strip()
-        if not doc_name:
-            continue
-        canonical_docs[doc_name.lower()] = doc_name
-        try:
-            page_num = int(item.get("page"))
-        except (TypeError, ValueError):
-            continue
-        allowed_pairs.add((doc_name.lower(), page_num))
-
-    validated_sources: list[dict[str, Any]] = []
-    seen_pairs: set[tuple[str, int]] = set()
-    for src in raw_sources:
-        if not isinstance(src, dict):
-            continue
-        doc_val = str(src.get("doc", "")).strip()
-        try:
-            page_val = int(src.get("page"))
-        except (TypeError, ValueError):
-            continue
-        key = (doc_val.lower(), page_val)
-        if key in allowed_pairs and key not in seen_pairs:
-            seen_pairs.add(key)
-            validated_sources.append({
-                "doc": canonical_docs[doc_val.lower()],
-                "page": page_val,
-            })
+    validated_sources = validate_citation_sources(data.get("sources"), evidence)
 
     if dont_know:
         return {
@@ -149,7 +108,6 @@ def validate_and_normalize_response(
             "dont_know": True,
         }
 
-    # Prevent ungrounded positive answers when no valid retrieved source remains.
     if not validated_sources or not answer:
         return {
             "answer": "I don't know.",
@@ -178,10 +136,50 @@ def _parse_model_response(response: Any) -> GeneratedAnswerModel:
     return GeneratedAnswerModel.model_validate(json.loads(text))
 
 
+def _build_user_prompt(
+    question: str,
+    evidence: list[dict[str, Any]],
+    assessment: EvidenceAssessment | None = None,
+) -> str:
+    """Assemble the user prompt including validated precedence and coverage guidance."""
+    evidence_text = format_evidence_context(evidence)
+    guidance_lines: list[str] = []
+
+    if assessment is not None:
+        if assessment.precedence_notes:
+            guidance_lines.append(
+                "Validated Circular Precedence:\n- " + "\n- ".join(assessment.precedence_notes)
+            )
+        if assessment.status == "prediction":
+            guidance_lines.append(
+                "Validation Note: This question asks to predict an individual decision/outcome "
+                "that cannot be determined from policy documents. Set dont_know=true and sources=[]. "
+                "State clearly that you cannot know or predict the outcome, and optionally summarize "
+                "the general rule/authority from the evidence."
+            )
+        elif assessment.status == "partial":
+            guidance_lines.append(
+                "Validation Note: Only part of this question is supported.\n"
+                f"- Supported part(s): {'; '.join(assessment.supported_subquestions)}\n"
+                f"- Unsupported part(s): {'; '.join(assessment.unsupported_subquestions)}\n"
+                "Answer ONLY the supported part with its supporting citation(s) and explicitly state "
+                "that the unsupported part is not covered by the documents (set dont_know=false)."
+            )
+
+    guidance_block = ("\n\n" + "\n\n".join(guidance_lines)) if guidance_lines else ""
+    return (
+        f"Student Question:\n{question}\n\n"
+        f"Retrieved Document Evidence:\n{evidence_text}"
+        f"{guidance_block}\n\n"
+        "Respond with JSON matching the required schema."
+    )
+
+
 def generate_answer(
     question: str,
     evidence: list[dict[str, Any]],
     *,
+    assessment: EvidenceAssessment | None = None,
     client: Any | None = None,
     model_name: str | None = None,
     max_retries: int = 2,
@@ -191,7 +189,7 @@ def generate_answer(
     if not clean_question:
         return {"answer": "I don't know.", "sources": [], "dont_know": True}
 
-    if _is_mutation_request(clean_question):
+    if is_mutation_request(clean_question):
         return {
             "answer": (
                 "I cannot change, update, waive, or modify NFIT policies, fees, grades, "
@@ -216,12 +214,7 @@ def generate_answer(
         client = genai.Client(api_key=api_key)
 
     target_model = model_name or get_gemini_model()
-    evidence_text = format_evidence_context(evidence)
-    user_prompt = (
-        f"Student Question:\n{clean_question}\n\n"
-        f"Retrieved Document Evidence:\n{evidence_text}\n\n"
-        "Respond with JSON matching the required schema."
-    )
+    user_prompt = _build_user_prompt(clean_question, evidence, assessment=assessment)
 
     config = types.GenerateContentConfig(
         system_instruction=_SYSTEM_INSTRUCTION,
@@ -243,7 +236,6 @@ def generate_answer(
         except errors.APIError as exc:
             last_error = exc
             code = getattr(exc, "code", None)
-            # Retry transient rate-limit / quota / server errors with short backoff.
             if code in (429, 500, 503) and attempt < max_retries:
                 delay = float(2**attempt)
                 logger.warning("Gemini API status %s; retrying in %.1fs...", code, delay)

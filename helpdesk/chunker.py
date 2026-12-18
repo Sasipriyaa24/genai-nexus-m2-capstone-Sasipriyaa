@@ -17,6 +17,7 @@ _SUBCLAUSE_RE = re.compile(r"^(\d+\.\d+)\b")
 _TOP_ITEM_RE = re.compile(r"^(\d+)\.\s+")
 _SECTION_HEADING_RE = re.compile(r"^(\d+)\.\s+([^\n]+)$")
 _CIRCULAR_SUBJECT_RE = re.compile(r"(?i)^Subject\s*:\s*(.+)$", re.MULTILINE)
+_REGULATION_TARGET_RE = re.compile(r"(?i)\b(R\d{4})\b")
 _REPLACES_CLAUSE_RE = re.compile(
     r"(?i)replaces?\s+(?:the\s+first\s+sentence\s+of\s+)?clauses?\s+"
     r"(\d+\.\d+(?:\s*(?:,|and)\s*\d+\.\d+)*)"
@@ -425,11 +426,20 @@ def create_chunks(
             )
             doc_chunks.extend(page_chunks)
 
-        # Backfill full multi-page span onto chunks belonging to cross-page sections.
+        # Backfill full multi-page span and document-level amendment targets onto chunks.
+        full_doc_text = "\n".join(str(p.get("text", "")) for p in ordered_pages)
+        doc_target_codes = sorted(
+            {
+                m.upper()
+                for m in _REGULATION_TARGET_RE.findall(full_doc_text)
+                if m.upper() not in doc_name.upper()
+            }
+        )
         for chunk in doc_chunks:
             sec = chunk["section"]
             if sec in section_pages:
                 chunk["related_pages"] = list(section_pages[sec])
+            chunk["amends_codes"] = list(doc_target_codes) if chunk["replaces_clauses"] else []
 
         all_chunks.extend(doc_chunks)
 
