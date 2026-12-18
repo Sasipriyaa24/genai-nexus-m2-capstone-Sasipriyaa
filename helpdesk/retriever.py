@@ -281,12 +281,34 @@ class HybridRetriever:
         question: str,
         top_k: int = 6,
         min_semantic_score: float = 0.25,
+        mode: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Retrieve ranked, deduplicated chunks using hybrid fusion and amendment linking."""
+        """Retrieve ranked, deduplicated chunks using hybrid fusion (or semantic baseline)."""
         if not question or not question.strip():
             return []
 
+        active_mode = (mode or os.getenv("HELPDESK_RETRIEVAL_MODE", "hybrid")).strip().lower()
         sem_scores = self.search_semantic(question)
+
+        if active_mode == "semantic":
+            ranked_sem = sorted(
+                ((idx, score) for idx, score in sem_scores.items() if score >= min_semantic_score),
+                key=lambda item: item[1],
+                reverse=True,
+            )[:top_k]
+            results: list[dict[str, Any]] = []
+            for rank, (idx, score) in enumerate(ranked_sem, start=1):
+                base = dict(self.chunks[idx])
+                base["rank"] = rank
+                base["score"] = round(float(score), 4)
+                base["semantic_score"] = round(float(score), 4)
+                base["bm25_score"] = 0.0
+                base["clause_match"] = False
+                base["linked_via"] = None
+                base["match_reasons"] = [f"semantic:{score:.3f}"]
+                results.append(base)
+            return results
+
         bm25_scores = self.search_bm25(question)
         clause_matches, is_explicit_clause = self.search_exact_clauses(question)
 

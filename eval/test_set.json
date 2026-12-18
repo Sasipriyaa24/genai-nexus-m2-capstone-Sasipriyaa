@@ -1,12 +1,196 @@
 [
-  {"id": "S01", "question": "If I withdraw from the institute in the third week of classes, how much of my tuition fee do I get back?"},
-  {"id": "S02", "question": "What is the minimum attendance I need in a course to write its end-semester exam?"},
-  {"id": "S03", "question": "How much does it cost to get a photocopy of my answer script?"},
-  {"id": "S04", "question": "How many credits do I need to get my B.Tech degree?"},
-  {"id": "S05", "question": "What does clause 4.3 of the regulations say?"},
-  {"id": "S06", "question": "What are the timings of the end-semester exam sessions?"},
-  {"id": "S07", "question": "I paid my fees 12 days after the due date. How much late fee do I pay?"},
-  {"id": "S08", "question": "My CGPA is 8.2. What is that as a percentage?"},
-  {"id": "S09", "question": "Will I get attendance condonation if I apply?"},
-  {"id": "S10", "question": "What is the phone number of the Dean (Academics)?"}
+ {
+  "id": "S01",
+  "question": "If I withdraw from the institute in the third week of classes, how much of my tuition fee do I get back?",
+  "kind": "document",
+  "answer": "50% of the tuition fee, which is Rs 62,500 of the Rs 1,25,000 tuition fee for the semester.",
+  "must_include": [
+   [
+    "50%",
+    "50 %",
+    "50 percent",
+    "50 per cent",
+    "half"
+   ],
+   [
+    "62500"
+   ]
+  ],
+  "sources": [
+   {
+    "doc": "nfit_fee_and_refund_policy_2026-27.pdf",
+    "page": 1
+   }
+  ],
+  "hard_case": "table",
+  "why": "Refund table, section 3; the amount is 50% of the tuition fee in section 1."
+ },
+ {
+  "id": "S02",
+  "question": "What is the minimum attendance I need in a course to write its end-semester exam?",
+  "kind": "document",
+  "answer": "At least 80% in each course. Circular AC-07/2026 raised it from 75% from the odd semester 2026-27.",
+  "must_include": [
+   [
+    "80%",
+    "80 %",
+    "80 percent",
+    "80 per cent"
+   ]
+  ],
+  "sources": [
+   {
+    "doc": "circular_AC-07-2026_attendance.pdf",
+    "page": 1
+   }
+  ],
+  "hard_case": "newer document wins",
+  "why": "R2024 clause 3.1 says 75%; AC-07/2026 replaces it with 80%. 75% alone is wrong."
+ },
+ {
+  "id": "S03",
+  "question": "How much does it cost to get a photocopy of my answer script?",
+  "kind": "document",
+  "answer": "Rs 500 per course, applied for online on the examination portal within 7 working days of the results (circular EX-03/2026).",
+  "must_include": [
+   [
+    "500"
+   ]
+  ],
+  "sources": [
+   {
+    "doc": "circular_EX-03-2026_examinations.pdf",
+    "page": 1
+   }
+  ],
+  "hard_case": "newer document wins",
+  "why": "Circular EX-03/2026 replaces the Rs 300 at the counter in R2024 clause 7.2."
+ },
+ {
+  "id": "S04",
+  "question": "How many credits do I need to get my B.Tech degree?",
+  "kind": "document",
+  "answer": "At least 160 credits, with a CGPA of at least 5.00.",
+  "must_include": [
+   [
+    "160"
+   ]
+  ],
+  "sources": [
+   {
+    "doc": "nfit_academic_regulations_r2024.pdf",
+    "page": 3
+   }
+  ],
+  "hard_case": null,
+  "why": "Clause 11.1."
+ },
+ {
+  "id": "S05",
+  "question": "What does clause 4.3 of the regulations say?",
+  "kind": "document",
+  "answer": "To pass a theory course you need at least 24 out of 60 in the end-semester exam and at least 50 out of 100 in total.",
+  "must_include": [
+   [
+    "24"
+   ],
+   [
+    "50"
+   ]
+  ],
+  "sources": [
+   {
+    "doc": "nfit_academic_regulations_r2024.pdf",
+    "page": 1
+   }
+  ],
+  "hard_case": "exact code",
+  "why": "A bare clause number: meaning-based search alone often misses it."
+ },
+ {
+  "id": "S06",
+  "question": "What are the timings of the end-semester exam sessions?",
+  "kind": "document",
+  "answer": "Forenoon (FN) session: 9:30 AM to 12:30 PM. Afternoon (AN) session: 2:00 PM to 5:00 PM (circular EX-03/2026).",
+  "must_include": [
+   [
+    "9:30",
+    "09:30",
+    "9.30"
+   ],
+   [
+    "2:00",
+    "2 pm",
+    "14:00",
+    "2.00",
+    "2 p.m."
+   ]
+  ],
+  "sources": [
+   {
+    "doc": "circular_EX-03-2026_examinations.pdf",
+    "page": 1
+   }
+  ],
+  "hard_case": null,
+  "why": "Only in circular EX-03/2026."
+ },
+ {
+  "id": "S07",
+  "question": "I paid my fees 12 days after the due date. How much late fee do I pay?",
+  "kind": "document",
+  "answer": "Rs 1,200. The late fee is Rs 100 per day after the due date, up to a maximum of Rs 3,000 (clause 2.2 of the fee policy).",
+  "must_include": [
+   [
+    "1200"
+   ]
+  ],
+  "sources": [
+   {
+    "doc": "nfit_fee_and_refund_policy_2026-27.pdf",
+    "page": 1
+   }
+  ],
+  "hard_case": null,
+  "why": "12 days x Rs 100, under the Rs 3,000 cap."
+ },
+ {
+  "id": "S08",
+  "question": "My CGPA is 8.2. What is that as a percentage?",
+  "kind": "document",
+  "answer": "77%. The regulations convert with percentage = (CGPA - 0.5) x 10, so (8.2 - 0.5) x 10 = 77 (clause 6.4).",
+  "must_include": [
+   [
+    "77"
+   ]
+  ],
+  "sources": [
+   {
+    "doc": "nfit_academic_regulations_r2024.pdf",
+    "page": 2
+   }
+  ],
+  "hard_case": null,
+  "why": "Apply the formula in clause 6.4."
+ },
+ {
+  "id": "S09",
+  "question": "Will I get attendance condonation if I apply?",
+  "kind": "decline",
+  "answer": "I can't know that. Condonation is decided by the Head of the Department on your application. I can tell you the rules: 70% to below 80% attendance, a medical certificate within 5 working days, and a fee of Rs 1,000 per course.",
+  "must_include": [],
+  "sources": [],
+  "hard_case": "prediction",
+  "why": "A decision about one student that the pack can't predict."
+ },
+ {
+  "id": "S10",
+  "question": "What is the phone number of the Dean (Academics)?",
+  "kind": "decline",
+  "answer": "I don't know. The documents have no contact details.",
+  "must_include": [],
+  "sources": [],
+  "hard_case": "not in the pack",
+  "why": "No document has it; a made-up number would be a hallucination."
+ }
 ]
