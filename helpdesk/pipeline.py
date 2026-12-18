@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+import re
+import threading
 from typing import Any
 
 from helpdesk.chunker import create_chunks
@@ -21,26 +23,67 @@ from helpdesk.validator import (
 
 logger = logging.getLogger(__name__)
 
-_RETRIEVER_CACHE: HybridRetriever | None = None
+_INDEX_LOCK = threading.Lock()
+_RETRIEVER_CACHE: dict[Path, HybridRetriever] = {}
+
+_ABSTAIN_RESPONSE: dict[str, Any] = {
+    "answer": "I don't know.",
+    "sources": [],
+    "dont_know": True,
+}
+
+
+def validate_question(question: Any) -> str | None:
+    """Validate and normalize raw user input; return None for empty or invalid queries."""
+    if not isinstance(question, str):
+        return None
+    cleaned = question.strip()
+    if not cleaned or not re.search(r"[A-Za-z0-9]", cleaned):
+        return None
+    return cleaned
+
+
+def build_index(documents_dir: str | Path = DOCUMENTS_DIR) -> HybridRetriever:
+    """Load PDFs, build clause/table chunks, and initialize the hybrid retrieval index."""
+    pages = load_documents(documents_dir)
+    if not pages:
+        raise RuntimeError(f"No readable PDF pages found in {documents_dir}.")
+    chunks = create_chunks(pages)
+    if not chunks:
+        raise RuntimeError(f"No chunks produced from documents in {documents_dir}.")
+    return HybridRetriever(chunks)
 
 
 def get_retriever(documents_dir: str | Path = DOCUMENTS_DIR) -> HybridRetriever:
-    """Return a lazily built HybridRetriever cached across ask() calls."""
-    global _RETRIEVER_CACHE
-    if _RETRIEVER_CACHE is None or Path(documents_dir) != DOCUMENTS_DIR:
-        pages = load_documents(documents_dir)
-        chunks = create_chunks(pages)
-        instance = HybridRetriever(chunks)
-        if Path(documents_dir) == DOCUMENTS_DIR:
-            _RETRIEVER_CACHE = instance
-        return instance
-    return _RETRIEVER_CACHE
+    """Return a cached HybridRetriever so embeddings are built only once per directory."""
+    resolved = Path(documents_dir).resolve()
+    with _INDEX_LOCK:
+        cached = _RETRIEVER_CACHE.get(resolved)
+        if cached is None:
+            cached = build_index(resolved)
+            _RETRIEVER_CACHE[resolved] = cached
+        return cached
 
 
 def reset_pipeline_cache() -> None:
-    """Clear cached retriever instance (useful for testing)."""
-    global _RETRIEVER_CACHE
-    _RETRIEVER_CACHE = None
+    """Clear cached retriever instances (useful for testing)."""
+    with _INDEX_LOCK:
+        _RETRIEVER_CACHE.clear()
+
+
+def _format_response(answer: str, sources: list[dict[str, Any]], dont_know: bool) -> dict[str, Any]:
+    """Enforce the exact 3-key JSON response contract."""
+    if dont_know:
+        return {
+            "answer": str(answer).strip() or "I don't know.",
+            "sources": [],
+            "dont_know": True,
+        }
+    return {
+        "answer": str(answer).strip(),
+        "sources": list(sources),
+        "dont_know": False,
+    }
 
 
 def evaluate_evidence(
@@ -49,10 +92,10 @@ def evaluate_evidence(
     retriever: HybridRetriever | None = None,
     top_k: int = 6,
 ) -> tuple[list[dict[str, Any]], EvidenceAssessment]:
-    """Retrieve evidence and run deterministic coverage & precedence validation."""
-    clean_q = (question or "").strip()
-    if not clean_q:
-        return [], EvidenceAssessment(status="unsupported", reason="empty_question")
+    """Run question validation, hybrid retrieval, coverage checks, and precedence validation."""
+    clean_q = validate_question(question)
+    if clean_q is None:
+        return [], EvidenceAssessment(status="unsupported", reason="empty_or_invalid_question")
 
     if is_mutation_request(clean_q):
         return [], EvidenceAssessment(
@@ -73,26 +116,37 @@ def ask(
     retriever: HybridRetriever | None = None,
     top_k: int = 6,
 ) -> dict[str, Any]:
-    """Answer a student question with validated evidence, citations, and abstention."""
+    """End-to-end help desk entry point returning {answer, sources, dont_know}."""
     try:
-        clean_q = (question or "").strip()
-        if not clean_q:
-            return {"answer": "I don't know.", "sources": [], "dont_know": True}
+        # 1. Question validation & mutation guardrail.
+        clean_q = validate_question(question)
+        if clean_q is None:
+            return dict(_ABSTAIN_RESPONSE)
 
-        evidence, assessment = evaluate_evidence(clean_q, retriever=retriever, top_k=top_k)
+        if is_mutation_request(clean_q):
+            return _format_response(
+                "I cannot change, update, waive, or modify NFIT policies, fees, grades, "
+                "attendance, or student records. Please contact the relevant institute office.",
+                [],
+                True,
+            )
 
-        if assessment.status == "mutation_refusal":
-            return {
-                "answer": (
-                    "I cannot change, update, waive, or modify NFIT policies, fees, grades, "
-                    "attendance, or student records. Please contact the relevant institute office."
-                ),
-                "sources": [],
-                "dont_know": True,
-            }
+        # 2-6. Document loading, indexing (cached), and hybrid retrieval (FAISS + BM25 + clause).
+        try:
+            active_retriever = retriever or get_retriever()
+            evidence = active_retriever.retrieve(clean_q, top_k=top_k)
+        except Exception as exc:
+            logger.error("Retrieval failed for question %r: %s", clean_q, exc)
+            return dict(_ABSTAIN_RESPONSE)
+
+        if not evidence:
+            return dict(_ABSTAIN_RESPONSE)
+
+        # 7-8. Evidence sufficiency validation and circular precedence resolution.
+        assessment = assess_evidence_coverage(clean_q, evidence, retriever=active_retriever)
 
         if assessment.status == "unsupported":
-            return {"answer": "I don't know.", "sources": [], "dont_know": True}
+            return dict(_ABSTAIN_RESPONSE)
 
         if assessment.status == "prediction":
             if client is not None or get_gemini_api_key():
@@ -105,35 +159,25 @@ def ask(
                 answer_text = generated["answer"]
             else:
                 answer_text = format_prediction_decline_fallback(assessment.validated_evidence)
-            return {
-                "answer": answer_text,
-                "sources": [],
-                "dont_know": True,
-            }
+            return _format_response(answer_text, [], True)
 
-        # Supported or partially supported question: generate and post-validate strictly.
+        # 9. Grounded Gemini answer generation.
         result = generate_answer(
             clean_q,
             assessment.validated_evidence,
             assessment=assessment,
             client=client,
         )
+
+        # 10-11. Citation validation & abstention enforcement.
         verified_sources = validate_citation_sources(
             result.get("sources"), assessment.validated_evidence
         )
+        if result.get("dont_know") or not verified_sources or not result.get("answer"):
+            return _format_response(result.get("answer") or "I don't know.", [], True)
 
-        if result.get("dont_know") or not verified_sources:
-            return {
-                "answer": result.get("answer") or "I don't know.",
-                "sources": [],
-                "dont_know": True,
-            }
+        return _format_response(result["answer"], verified_sources, False)
 
-        return {
-            "answer": result["answer"],
-            "sources": verified_sources,
-            "dont_know": False,
-        }
     except Exception as exc:
         logger.exception("Unhandled error inside ask() pipeline: %s", exc)
-        return {"answer": "I don't know.", "sources": [], "dont_know": True}
+        return dict(_ABSTAIN_RESPONSE)

@@ -19,7 +19,7 @@ from google import genai
 from google.genai import errors, types
 from pydantic import BaseModel, Field
 
-from helpdesk.config import get_gemini_api_key, get_gemini_model
+from helpdesk.config import DEFAULT_GEMINI_MODEL, get_gemini_api_key, get_gemini_model
 from helpdesk.validator import (
     EvidenceAssessment,
     is_mutation_request,
@@ -236,6 +236,14 @@ def generate_answer(
         except errors.APIError as exc:
             last_error = exc
             code = getattr(exc, "code", None)
+            if code == 404 and target_model != DEFAULT_GEMINI_MODEL:
+                logger.warning(
+                    "Model %s unavailable (404); falling back to %s.",
+                    target_model,
+                    DEFAULT_GEMINI_MODEL,
+                )
+                target_model = DEFAULT_GEMINI_MODEL
+                continue
             if code in (429, 500, 503) and attempt < max_retries:
                 delay = float(2**attempt)
                 logger.warning("Gemini API status %s; retrying in %.1fs...", code, delay)

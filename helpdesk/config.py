@@ -12,7 +12,7 @@ QUESTIONS_DIR = DATA_DIR / "questions"
 # Load environment variables from .env in the repository root if present.
 load_dotenv(ROOT_DIR / ".env")
 
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 
 def get_gemini_api_key() -> str:
