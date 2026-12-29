@@ -49,3 +49,5 @@ python -m pytest -v
 | Hybrid (Semantic + BM25 + Exact Clause) | 30.0 | 10.0 | 10.0 | 50.0 |
 
 See [eval/experiments.md](eval/experiments.md) for full failure analysis and reproduction details.
+
+DemoLink: https://drive.google.com/file/d/1P5BZ4EKviIOsWsR2DQq4bYXXuQo7uGWn/view?usp=sharing
